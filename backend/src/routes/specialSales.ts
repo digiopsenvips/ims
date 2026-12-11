@@ -363,50 +363,90 @@ router.get('/stats', async (req: AuthenticatedRequest, res: Response): Promise<v
 });
 
 /**
+ * Builds the Prisma `where` filter shared by special sales listing and export.
+ */
+function buildSpecialSalesWhere(query: Record<string, any>): any {
+  const {
+    status,
+    paymentStatus,
+    customerCategory,
+    search,
+    startDate,
+    endDate,
+  } = query;
+
+  const where: any = {};
+
+  if (status && status !== 'ALL') {
+    where.status = String(status);
+  }
+  if (paymentStatus && paymentStatus !== 'ALL') {
+    where.paymentStatus = String(paymentStatus);
+  }
+  if (customerCategory && customerCategory !== 'ALL') {
+    where.customerCategory = String(customerCategory);
+  }
+  if (startDate || endDate) {
+    where.createdAt = {};
+    if (startDate) where.createdAt.gte = new Date(String(startDate));
+    if (endDate) where.createdAt.lte = new Date(String(endDate));
+  }
+  if (search && String(search).trim()) {
+    const q = String(search).trim();
+    where.OR = [
+      { reference: { contains: q, mode: 'insensitive' } },
+      { customerName: { contains: q, mode: 'insensitive' } },
+      { contactPerson: { contains: q, mode: 'insensitive' } },
+      { phone: { contains: q } },
+      { email: { contains: q, mode: 'insensitive' } },
+      { department: { contains: q, mode: 'insensitive' } },
+      { notes: { contains: q, mode: 'insensitive' } },
+    ];
+  }
+
+  return where;
+}
+
+const SPECIAL_SALE_RELATIONS_INCLUDE = {
+  items: {
+    include: {
+      product: {
+        select: {
+          id: true,
+          name: true,
+          projectId: true,
+          basePrice: true,
+          project: { select: { id: true, name: true, code: true } },
+        },
+      },
+      combo: {
+        select: {
+          id: true,
+          name: true,
+          price: true,
+          projectId: true,
+          project: { select: { id: true, name: true, code: true } },
+        },
+      },
+    },
+  },
+  payments: {
+    orderBy: { paidAt: 'desc' as const },
+  },
+};
+
+/**
  * GET /api/special-sales
  * List special sales with filtering and pagination
  */
 router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const {
-      status,
-      paymentStatus,
-      customerCategory,
-      search,
-      startDate,
-      endDate,
       page = '1',
       pageSize = '20',
     } = req.query;
 
-    const where: any = {};
-
-    if (status && status !== 'ALL') {
-      where.status = String(status);
-    }
-    if (paymentStatus && paymentStatus !== 'ALL') {
-      where.paymentStatus = String(paymentStatus);
-    }
-    if (customerCategory && customerCategory !== 'ALL') {
-      where.customerCategory = String(customerCategory);
-    }
-    if (startDate || endDate) {
-      where.createdAt = {};
-      if (startDate) where.createdAt.gte = new Date(String(startDate));
-      if (endDate) where.createdAt.lte = new Date(String(endDate));
-    }
-    if (search && String(search).trim()) {
-      const q = String(search).trim();
-      where.OR = [
-        { reference: { contains: q, mode: 'insensitive' } },
-        { customerName: { contains: q, mode: 'insensitive' } },
-        { contactPerson: { contains: q, mode: 'insensitive' } },
-        { phone: { contains: q } },
-        { email: { contains: q, mode: 'insensitive' } },
-        { department: { contains: q, mode: 'insensitive' } },
-        { notes: { contains: q, mode: 'insensitive' } },
-      ];
-    }
+    const where = buildSpecialSalesWhere(req.query as Record<string, any>);
 
     const p = Math.max(1, parseInt(String(page), 10) || 1);
     const ps = Math.max(1, Math.min(100, parseInt(String(pageSize), 10) || 20));
@@ -420,31 +460,7 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<void> 
         take: ps,
         orderBy: { createdAt: 'desc' },
         include: {
-          items: {
-            include: {
-              product: {
-                select: {
-                  id: true,
-                  name: true,
-                  projectId: true,
-                  basePrice: true,
-                  project: { select: { id: true, name: true, code: true } },
-                },
-              },
-              combo: {
-                select: {
-                  id: true,
-                  name: true,
-                  price: true,
-                  projectId: true,
-                  project: { select: { id: true, name: true, code: true } },
-                },
-              },
-            },
-          },
-          payments: {
-            orderBy: { paidAt: 'desc' },
-          },
+          ...SPECIAL_SALE_RELATIONS_INCLUDE,
           whatsappDeliveries: {
             select: {
               id: true,
@@ -473,6 +489,34 @@ router.get('/', async (req: AuthenticatedRequest, res: Response): Promise<void> 
     res.status(500).json({ error: err.message || 'Failed to list special sales' });
   }
 });
+
+/**
+ * GET /api/special-sales/export
+ * Export all matching special sales across all pages (requires view + export permissions).
+ */
+router.get(
+  '/export',
+  requirePermission('special_sales.view'),
+  requirePermission('sales.export', 'reports.export_sales'),
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    try {
+      const where = buildSpecialSalesWhere(req.query as Record<string, any>);
+      const sales = await prisma.specialSale.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        include: SPECIAL_SALE_RELATIONS_INCLUDE,
+      });
+
+      res.json({
+        sales,
+        total: sales.length,
+      });
+    } catch (err: any) {
+      console.error('Export special sales error:', err);
+      res.status(500).json({ error: err.message || 'Failed to export special sales' });
+    }
+  }
+);
 
 /**
  * GET /api/special-sales/:id
@@ -523,7 +567,7 @@ router.get('/:id', async (req: AuthenticatedRequest, res: Response): Promise<voi
  * POST /api/special-sales
  * Create a new special sale (Draft or Confirmed)
  */
-router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+router.post('/', requirePermission('special_sales.create'), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const {
       customerName,
@@ -786,7 +830,7 @@ router.post('/', async (req: AuthenticatedRequest, res: Response): Promise<void>
  * PUT /api/special-sales/:id
  * Edit Special Sale (Draft or Confirmed)
  */
-router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+router.put('/:id', requirePermission('special_sales.edit'), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const saleId = req.params.id;
     const existing = await prisma.specialSale.findUnique({
@@ -1041,7 +1085,7 @@ router.put('/:id', async (req: AuthenticatedRequest, res: Response): Promise<voi
  * POST /api/special-sales/:id/confirm
  * Confirm a draft special sale, deduct warehouse stock atomically, assign official SS-XXXX reference
  */
-router.post('/:id/confirm', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+router.post('/:id/confirm', requirePermission('special_sales.approve'), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const saleId = req.params.id;
     const { initialPayment, sendWhatsApp = false } = req.body;
@@ -1191,7 +1235,7 @@ router.post('/:id/confirm', async (req: AuthenticatedRequest, res: Response): Pr
  * POST /api/special-sales/:id/fulfill
  * Mark confirmed special sale as Fulfilled
  */
-router.post('/:id/fulfill', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+router.post('/:id/fulfill', requirePermission('special_sales.approve'), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const saleId = req.params.id;
     const existing = await prisma.specialSale.findUnique({
@@ -1324,7 +1368,7 @@ router.post('/:id/cancel', async (req: AuthenticatedRequest, res: Response): Pro
  * POST /api/special-sales/:id/payments
  * Record a subsequent payment for a special sale
  */
-router.post('/:id/payments', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+router.post('/:id/payments', requirePermission('special_sales.manage_discounts', 'special_sales.edit'), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const saleId = req.params.id;
     const { paymentMethod, amount, cashAmount, upiAmount, reference, notes, sendWhatsApp = false } = req.body;

@@ -43,7 +43,12 @@ import {
   Receipt,
   Sparkles,
   Info,
+  Download,
 } from 'lucide-react';
+import {
+  buildSpecialSalesCsv,
+  buildSpecialSalesExportFilename,
+} from '../lib/specialSalesCsv';
 
 const CUSTOMER_CATEGORIES = [
   'Faculty',
@@ -64,13 +69,22 @@ const PAYMENT_METHODS = [
 ];
 
 export const SpecialSalesPage: React.FC = () => {
-  const { user, isDeveloper, isAdmin } = useAuth();
+  const { user, isDeveloper, isAdmin, hasPermission } = useAuth();
   const { socket } = useSocket();
+
+  // Granular permissions for export & field-level visibility
+  const canExport =
+    isDeveloper || hasPermission('sales.export') || hasPermission('reports.export_sales');
+  const canViewAmounts = isDeveloper || hasPermission('sales.view_amounts');
+  const canViewPaymentMethods = isDeveloper || hasPermission('sales.view_payment_methods');
+  const canViewCustomerNames = isDeveloper || hasPermission('sales.view_customer_names');
+  const canViewCustomerPhones = isDeveloper || hasPermission('sales.view_customer_phones');
 
   // Dashboard Data State
   const [sales, setSales] = useState<SpecialSale[]>([]);
   const [stats, setStats] = useState<SpecialSalesStats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isExporting, setIsExporting] = useState(false);
   const [isStatsLoading, setIsStatsLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -225,6 +239,59 @@ export const SpecialSalesPage: React.FC = () => {
     fetchSales();
   };
 
+  // Export all matching Special Sales across all pages to CSV
+  const handleExportCSV = async () => {
+    if (!canExport || isExporting || total === 0) return;
+    setIsExporting(true);
+    try {
+      const params = new URLSearchParams();
+      if (statusFilter !== 'ALL') params.append('status', statusFilter);
+      if (paymentFilter !== 'ALL') params.append('paymentStatus', paymentFilter);
+      if (categoryFilter !== 'ALL') params.append('customerCategory', categoryFilter);
+      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (startDate) params.append('startDate', startDate);
+      if (endDate) params.append('endDate', endDate);
+
+      const queryString = params.toString();
+      const res = await api.get<{ sales: SpecialSale[]; total: number }>(
+        `/special-sales/export${queryString ? `?${queryString}` : ''}`
+      );
+      const exportList = Array.isArray(res?.sales) ? res.sales : [];
+
+      if (exportList.length === 0) {
+        showToast('info', 'No matching special sales records to export.');
+        return;
+      }
+
+      const csvContent = buildSpecialSalesCsv(exportList, {
+        canViewAmounts,
+        canViewPaymentMethods,
+        canViewCustomerNames,
+        canViewCustomerPhones,
+      });
+
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', buildSpecialSalesExportFilename());
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      showToast(
+        'success',
+        `Exported ${exportList.length} special sale ${exportList.length === 1 ? 'order' : 'orders'} to CSV.`
+      );
+    } catch (err: any) {
+      console.error('Special Sales CSV export failed:', err);
+      showToast('error', err?.message || 'Failed to export special sales. Please try again.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   // Status Badge Helper
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -306,7 +373,7 @@ export const SpecialSalesPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
           <button
             onClick={() => {
               fetchSales();
@@ -318,6 +385,22 @@ export const SpecialSalesPage: React.FC = () => {
           >
             <RefreshCw className="w-4 h-4" />
           </button>
+          {canExport && (
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              disabled={isExporting || isLoading || total === 0}
+              className="px-3.5 py-2.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-xl shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 cursor-pointer"
+              title="Export filtered special sales to CSV"
+            >
+              {isExporting ? (
+                <RefreshCw className="w-4 h-4 animate-spin text-slate-500" />
+              ) : (
+                <Download className="w-4 h-4 text-slate-600" />
+              )}
+              <span>{isExporting ? 'Exporting...' : 'Export CSV'}</span>
+            </button>
+          )}
           <button
             onClick={() => {
               fetchCatalogAndStock();
