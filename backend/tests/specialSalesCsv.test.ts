@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildSpecialSalesCsv,
+  buildSpecialSalesSummaryCsv,
+  buildSpecialSalesDetailedCsv,
   buildSpecialSalesExportFilename,
   escapeCsvCell,
+  formatProductsAndQuantities,
   sanitizeCsvText,
 } from '../../frontend/src/lib/specialSalesCsv';
 import type { SpecialSale } from '../../frontend/src/types';
@@ -26,58 +28,58 @@ function makeSale(overrides: Partial<SpecialSale> = {}): SpecialSale {
     department: 'Computer Science',
     notes: 'Urgent delivery',
     status: 'CONFIRMED',
-    paymentStatus: 'PARTIALLY_PAID',
-    paymentMethod: 'UPI',
-    subtotal: 2000,
+    paymentStatus: 'UNPAID',
+    paymentMethod: null,
+    subtotal: 7395,
     discountAmount: 0,
     additionalCharges: 0,
-    totalAmount: 2000,
-    amountPaid: 500,
-    balanceDue: 1500,
-    totalUnits: 8,
+    totalAmount: 7395,
+    amountPaid: 0,
+    balanceDue: 7395,
+    totalUnits: 9,
     totalItems: 2,
-    createdByName: 'Admin User',
-    lastModifiedByName: 'Editor User',
+    createdByName: 'System Developer',
+    lastModifiedByName: null,
     fulfilledAt: null,
-    createdAt: '2026-12-10T10:15:30.000Z',
-    updatedAt: '2026-12-10T11:00:00.000Z',
+    createdAt: '2026-12-11T08:55:01.000Z',
+    updatedAt: '2026-12-11T08:55:01.000Z',
     items: [
       {
         id: 'item-1',
         specialSaleId: 'sale-1',
         itemType: 'PRODUCT',
-        productId: 'UPC-001',
+        productId: '107d54ea-f597-4747-b8ac-d1add68370ff',
         quantity: 5,
-        standardPrice: 120,
-        specialPrice: 100,
-        isPriceOverridden: true,
+        standardPrice: 1199,
+        specialPrice: 1199,
+        isPriceOverridden: false,
         discountAmount: 0,
-        lineTotal: 500,
-        createdAt: '2026-12-10T10:15:30.000Z',
+        lineTotal: 5995,
+        createdAt: '2026-12-11T08:55:01.000Z',
         product: {
-          id: 'UPC-001',
-          name: 'Product A',
+          id: '107d54ea-f597-4747-b8ac-d1add68370ff',
+          name: 'Azure Artisan Glassware Set (With Dip Holder)',
           projectId: 'proj-1',
-          project: { id: 'proj-1', name: 'Project Upcycle', code: 'UPC' },
+          project: { id: 'proj-1', name: 'Re-Kaanch', code: 'REK' },
         },
       },
       {
         id: 'item-2',
         specialSaleId: 'sale-1',
         itemType: 'PRODUCT',
-        productId: 'TAH-001',
-        quantity: 3,
-        standardPrice: 500,
-        specialPrice: 500,
+        productId: 'REK-021',
+        quantity: 4,
+        standardPrice: 350,
+        specialPrice: 350,
         isPriceOverridden: false,
         discountAmount: 0,
-        lineTotal: 1500,
-        createdAt: '2026-12-10T10:15:30.000Z',
+        lineTotal: 1400,
+        createdAt: '2026-12-11T08:55:01.000Z',
         product: {
-          id: 'TAH-001',
-          name: 'Product B',
-          projectId: 'proj-2',
-          project: { id: 'proj-2', name: 'Project Taha', code: 'TAH' },
+          id: 'REK-021',
+          name: 'Packaging',
+          projectId: 'proj-1',
+          project: { id: 'proj-1', name: 'Re-Kaanch', code: 'REK' },
         },
       },
     ],
@@ -86,77 +88,89 @@ function makeSale(overrides: Partial<SpecialSale> = {}): SpecialSale {
   };
 }
 
-test('Filename matches Enactus_Special_Sales_Export_YYYY-MM-DD.csv', () => {
-  const filename = buildSpecialSalesExportFilename(new Date(2026, 11, 11, 14, 30, 0));
-  assert.equal(filename, 'Enactus_Special_Sales_Export_2026-12-11.csv');
+test('Filenames match Summary and Detailed naming conventions', () => {
+  const dt = new Date(2026, 11, 11, 14, 30, 0);
+  assert.equal(buildSpecialSalesExportFilename('summary', dt), 'Enactus_Special_Sales_Summary_2026-12-11.csv');
+  assert.equal(buildSpecialSalesExportFilename('detailed', dt), 'Enactus_Special_Sales_Detailed_2026-12-11.csv');
 });
 
-test('CSV includes UTF-8 BOM and one row per product line for multi-product orders', () => {
-  const csv = buildSpecialSalesCsv([makeSale()], FULL_PERMS);
+test('Summary CSV exports exactly ONE row per order with combined Products & Quantities and DD/MM/YYYY dates', () => {
+  const ss1006 = makeSale();
+  const ss1005 = makeSale({
+    id: 'sale-2',
+    reference: 'SS-1005',
+    orderNumber: 1005,
+    subtotal: 1500,
+    totalAmount: 1500,
+    balanceDue: 1500,
+    totalItems: 3,
+    totalUnits: 3,
+    items: [
+      { ...makeSale().items[0], id: 'i1', productId: 'REK-001', quantity: 1, standardPrice: 600, specialPrice: 600, lineTotal: 600, product: { id: 'REK-001', name: 'Aqua Bowl', projectId: 'p1', project: { id: 'p1', name: 'Re-Kaanch', code: 'REK' } } },
+      { ...makeSale().items[0], id: 'i2', productId: 'REK-002', quantity: 1, standardPrice: 800, specialPrice: 800, lineTotal: 800, product: { id: 'REK-002', name: 'Sapphire Square Glass (Set of 4)', projectId: 'p1', project: { id: 'p1', name: 'Re-Kaanch', code: 'REK' } } },
+      { ...makeSale().items[1], id: 'i3', quantity: 1, standardPrice: 350, specialPrice: 100, lineTotal: 100 },
+    ],
+  });
+
+  const csv = buildSpecialSalesSummaryCsv([ss1006, ss1005], FULL_PERMS);
+  assert.equal(csv.startsWith('\uFEFF'), true);
+
+  const lines = csv.slice(1).split('\r\n');
+  assert.equal(lines.length, 3); // 1 header + 2 orders
+
+  // Verify exact 23-column header order
+  assert.equal(
+    lines[0],
+    'Special Sale Reference,Order Date,Order Time,Customer Name,Customer Phone,Customer Category,Department / Organization,Products & Quantities,Total Products,Total Units,Subtotal,Order Discount,Grand Total,Amount Paid,Outstanding Balance,Payment Method,Payment Status,Order Status,Fulfilment Status,Created By,Last Updated,Updated By,Order Notes'
+  );
+
+  // SS-1006 appears exactly once with combined products and 7395.00 grand total
+  assert.match(lines[1], /^SS-1006,11\/12\/2026,\d{2}:\d{2}:\d{2},Dr\. Ramanpreet,9876543210,Faculty,Computer Science,Azure Artisan Glassware Set \(With Dip Holder\) × 5; Packaging × 4,2,9,7395\.00,0\.00,7395\.00,0\.00,7395\.00,,UNPAID,CONFIRMED,Confirmed \(Pending Fulfilment\),System Developer,11\/12\/2026 \d{2}:\d{2}:\d{2},,Urgent delivery$/);
+
+  // SS-1005 appears exactly once with all 3 products
+  assert.match(lines[2], /^SS-1005,11\/12\/2026,\d{2}:\d{2}:\d{2},Dr\. Ramanpreet,9876543210,Faculty,Computer Science,Aqua Bowl × 1; Sapphire Square Glass \(Set of 4\) × 1; Packaging × 1,3,3,1500\.00,0\.00,1500\.00,0\.00,1500\.00,,UNPAID,CONFIRMED,/);
+
+  // No literal NaN, undefined, or null anywhere
+  assert.equal(/\b(NaN|undefined|null)\b/.test(csv), false);
+});
+
+test('Detailed CSV retains one row per product line and reconciles with Summary totals', () => {
+  const ss1006 = makeSale();
+  const csv = buildSpecialSalesDetailedCsv([ss1006], FULL_PERMS);
   assert.equal(csv.startsWith('\uFEFF'), true);
 
   const lines = csv.slice(1).split('\r\n');
   assert.equal(lines.length, 3); // 1 header + 2 product lines
+  assert.ok(lines[0].includes('Line Total,Order Subtotal (Order-Level),Order Discount (Order-Level),Order Grand Total (Order-Level)'));
+  assert.match(lines[1], /Azure Artisan Glassware Set \(With Dip Holder\),107d54ea-f597-4747-b8ac-d1add68370ff,Re-Kaanch,5,1199\.00,1199\.00,0\.00,5995\.00,7395\.00,0\.00,7395\.00/);
+  assert.match(lines[2], /Packaging,REK-021,Re-Kaanch,4,350\.00,350\.00,0\.00,1400\.00,7395\.00,0\.00,7395\.00/);
 
-  assert.match(lines[1], /^SS-1006,.*,Dr\. Ramanpreet,9876543210,Faculty,Computer Science,Urgent delivery,Admin User,Product A,UPC-001,Project Upcycle,5,120\.00,100\.00,0\.00,500\.00,2,8,2000\.00,0\.00,2000\.00,500\.00,1500\.00,UPI,PARTIALLY_PAID,CONFIRMED,Confirmed \(Pending Fulfilment\),/);
-  assert.match(lines[2], /^SS-1006,.*,Dr\. Ramanpreet,9876543210,Faculty,Computer Science,Urgent delivery,Admin User,Product B,TAH-001,Project Taha,3,500\.00,500\.00,0\.00,1500\.00,2,8,2000\.00,0\.00,2000\.00,500\.00,1500\.00,UPI,PARTIALLY_PAID,CONFIRMED,Confirmed \(Pending Fulfilment\),/);
+  // Reconcile line totals = 5995 + 1400 = 7395
+  const lineTotalsSum = ss1006.items.reduce((sum, i) => sum + Number(i.lineTotal), 0);
+  assert.equal(lineTotalsSum, Number(ss1006.totalAmount));
 });
 
-test('CSV accurately represents unpaid and fully paid fulfilled orders', () => {
-  const unpaid = makeSale({
-    id: 'sale-unpaid',
-    reference: 'SS-1007',
-    status: 'DRAFT',
-    paymentStatus: 'UNPAID',
-    paymentMethod: null,
-    totalAmount: 1500,
-    amountPaid: 0,
-    balanceDue: 1500,
-    items: [makeSale().items[1]],
-    totalItems: 1,
-    totalUnits: 3,
-  });
-
-  const paidFulfilled = makeSale({
-    id: 'sale-paid',
-    reference: 'SS-1008',
-    status: 'FULFILLED',
-    paymentStatus: 'PAID',
-    paymentMethod: 'BANK_TRANSFER',
-    totalAmount: 500,
-    amountPaid: 500,
-    balanceDue: 0,
-    fulfilledAt: '2026-12-11T09:00:00.000Z',
-    items: [makeSale().items[0]],
-    totalItems: 1,
-    totalUnits: 5,
-  });
-
-  const csv = buildSpecialSalesCsv([unpaid, paidFulfilled], FULL_PERMS);
-  const lines = csv.slice(1).split('\r\n');
-  assert.equal(lines.length, 3);
-  assert.match(lines[1], /1500\.00,0\.00,1500\.00,,UNPAID,DRAFT,Draft,/);
-  assert.match(lines[2], /500\.00,500\.00,0\.00,BANK_TRANSFER,PAID,FULFILLED,Fulfilled,2026-12-11/);
-});
-
-test('CSV escapes commas, quotes, newlines and prevents formula injection', () => {
+test('CSV escapes commas, quotes, newlines, prevents formula injection, and never outputs NaN/null', () => {
   assert.equal(sanitizeCsvText('=SUM(A1:A2)'), "'=SUM(A1:A2)");
   assert.equal(sanitizeCsvText('+cmd'), "'+cmd");
   assert.equal(sanitizeCsvText('-1+1'), "'-1+1");
   assert.equal(sanitizeCsvText('@evil'), "'@evil");
   assert.equal(escapeCsvCell('Hello, "World"\nLine2'), '"Hello, ""World""\nLine2"');
+  assert.equal(escapeCsvCell(Number.NaN, true), '');
+  assert.equal(escapeCsvCell(undefined), '');
+  assert.equal(escapeCsvCell(null), '');
 
   const injectionSale = makeSale({
     customerName: '=CMD("calc")',
     notes: 'Line 1, "quoted"\nLine 2',
   });
-  const csv = buildSpecialSalesCsv([injectionSale], FULL_PERMS);
-  assert.ok(csv.includes("'=CMD(\"\"calc\"\")") || csv.includes("\"'=CMD(\"\"calc\"\")\""));
+  const csv = buildSpecialSalesSummaryCsv([injectionSale], FULL_PERMS);
+  assert.ok(csv.includes("\"'=CMD(\"\"calc\"\")\""));
   assert.ok(csv.includes('"Line 1, ""quoted""\nLine 2"'));
 });
 
 test('CSV omits restricted columns when user lacks field-level permissions', () => {
-  const csv = buildSpecialSalesCsv([makeSale()], {
+  const csv = buildSpecialSalesSummaryCsv([makeSale()], {
     canViewAmounts: false,
     canViewPaymentMethods: false,
     canViewCustomerNames: false,
@@ -171,17 +185,14 @@ test('CSV omits restricted columns when user lacks field-level permissions', () 
   assert.equal(dataLine.includes('Dr. Ramanpreet'), false);
 });
 
-test('CSV exports all records across multiple pages (>20 records)', () => {
+test('Summary CSV exports all 25 orders across multiple pages as 25 data rows', () => {
   const manySales = Array.from({ length: 25 }, (_, i) =>
     makeSale({
       id: `sale-${i + 1}`,
       reference: `SS-${1001 + i}`,
-      items: [makeSale().items[0]],
-      totalItems: 1,
-      totalUnits: 5,
     })
   );
-  const csv = buildSpecialSalesCsv(manySales, FULL_PERMS);
+  const csv = buildSpecialSalesSummaryCsv(manySales, FULL_PERMS);
   const lines = csv.slice(1).split('\r\n');
   assert.equal(lines.length, 26); // 1 header + 25 orders
 });

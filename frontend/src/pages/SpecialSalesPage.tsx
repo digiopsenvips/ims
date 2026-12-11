@@ -46,7 +46,8 @@ import {
   Download,
 } from 'lucide-react';
 import {
-  buildSpecialSalesCsv,
+  buildSpecialSalesSummaryCsv,
+  buildSpecialSalesDetailedCsv,
   buildSpecialSalesExportFilename,
 } from '../lib/specialSalesCsv';
 
@@ -84,7 +85,7 @@ export const SpecialSalesPage: React.FC = () => {
   const [sales, setSales] = useState<SpecialSale[]>([]);
   const [stats, setStats] = useState<SpecialSalesStats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isExporting, setIsExporting] = useState(false);
+  const [exportingMode, setExportingMode] = useState<'summary' | 'detailed' | null>(null);
   const [isStatsLoading, setIsStatsLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -239,10 +240,10 @@ export const SpecialSalesPage: React.FC = () => {
     fetchSales();
   };
 
-  // Export all matching Special Sales across all pages to CSV
-  const handleExportCSV = async () => {
-    if (!canExport || isExporting || total === 0) return;
-    setIsExporting(true);
+  // Export all matching Special Sales across all pages to CSV (summary or detailed)
+  const handleExportCSV = async (mode: 'summary' | 'detailed' = 'summary') => {
+    if (!canExport || exportingMode !== null || total === 0) return;
+    setExportingMode(mode);
     try {
       const params = new URLSearchParams();
       if (statusFilter !== 'ALL') params.append('status', statusFilter);
@@ -263,18 +264,22 @@ export const SpecialSalesPage: React.FC = () => {
         return;
       }
 
-      const csvContent = buildSpecialSalesCsv(exportList, {
+      const perms = {
         canViewAmounts,
         canViewPaymentMethods,
         canViewCustomerNames,
         canViewCustomerPhones,
-      });
+      };
+      const csvContent =
+        mode === 'detailed'
+          ? buildSpecialSalesDetailedCsv(exportList, perms)
+          : buildSpecialSalesSummaryCsv(exportList, perms);
 
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.setAttribute('href', url);
-      link.setAttribute('download', buildSpecialSalesExportFilename());
+      link.setAttribute('download', buildSpecialSalesExportFilename(mode));
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -282,13 +287,13 @@ export const SpecialSalesPage: React.FC = () => {
 
       showToast(
         'success',
-        `Exported ${exportList.length} special sale ${exportList.length === 1 ? 'order' : 'orders'} to CSV.`
+        `Exported ${exportList.length} special sale ${exportList.length === 1 ? 'order' : 'orders'} (${mode === 'detailed' ? 'detailed' : 'summary'}) to CSV.`
       );
     } catch (err: any) {
       console.error('Special Sales CSV export failed:', err);
       showToast('error', err?.message || 'Failed to export special sales. Please try again.');
     } finally {
-      setIsExporting(false);
+      setExportingMode(null);
     }
   };
 
@@ -386,20 +391,36 @@ export const SpecialSalesPage: React.FC = () => {
             <RefreshCw className="w-4 h-4" />
           </button>
           {canExport && (
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              disabled={isExporting || isLoading || total === 0}
-              className="px-3.5 py-2.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-xl shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 cursor-pointer"
-              title="Export filtered special sales to CSV"
-            >
-              {isExporting ? (
-                <RefreshCw className="w-4 h-4 animate-spin text-slate-500" />
-              ) : (
-                <Download className="w-4 h-4 text-slate-600" />
-              )}
-              <span>{isExporting ? 'Exporting...' : 'Export CSV'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => handleExportCSV('summary')}
+                disabled={exportingMode !== null || isLoading || total === 0}
+                className="px-3.5 py-2.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-xl shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 cursor-pointer"
+                title="Export one row per special sale order (Summary CSV)"
+              >
+                {exportingMode === 'summary' ? (
+                  <RefreshCw className="w-4 h-4 animate-spin text-slate-500" />
+                ) : (
+                  <Download className="w-4 h-4 text-slate-600" />
+                )}
+                <span>{exportingMode === 'summary' ? 'Exporting...' : 'Export CSV'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportCSV('detailed')}
+                disabled={exportingMode !== null || isLoading || total === 0}
+                className="px-3 py-2.5 border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 font-semibold text-xs rounded-xl shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 cursor-pointer"
+                title="Export one row per product line (Detailed Item-Level CSV)"
+              >
+                {exportingMode === 'detailed' ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-slate-500" />
+                ) : (
+                  <FileText className="w-3.5 h-3.5 text-slate-500" />
+                )}
+                <span>{exportingMode === 'detailed' ? 'Exporting...' : 'Export Detailed CSV'}</span>
+              </button>
+            </>
           )}
           <button
             onClick={() => {
